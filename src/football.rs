@@ -135,4 +135,30 @@ pub trait Football {
 
         self.slot_created_event(&caller, start, end, &payment);
     }
+
+    /// Registers a new player for an already existing slot
+    /// The caller must send exactly the deposit amount as payment.
+    #[endpoint(participateToFootballSlot)]
+    #[payable("EGLD")]
+    fn participate_to_football_slot(&self) {
+        // Get payment and caller info
+        let payment = self.call_value().egld().clone_value();
+        let caller = self.blockchain().get_caller();
+        let required_deposit = self.deposit_amount().get();
+
+        // Validation checks
+        require!(payment == required_deposit, "Your deposit doesn't match the required amount!");
+        require!(!self.reserved_slot().is_empty(), "There is no slot to register for!");
+        require!(!self.participants().contains(&caller), "You have already registered for this slot!");
+
+        // Add new member into participants list
+        self.participants().insert(caller.clone());
+
+        // Update the slot's accumulated amount
+        let mut slot = self.reserved_slot().get();
+        slot.amount += &payment;
+        self.reserved_slot().set(&slot);
+
+        self.participant_joined_event(&caller, self.participants().len(), &slot.amount);
+    }
 }
