@@ -161,4 +161,34 @@ pub trait Football {
 
         self.participant_joined_event(&caller, self.participants().len(), &slot.amount);
     }
+
+    /// Cancels the current slot and refunds all participants.
+    /// Only the slot creator (payer) can cancel, and only if not yet confirmed.
+    #[endpoint(cancelFootballSlot)]
+    fn cancel_football_slot(&self) {
+        let caller = self.blockchain().get_caller();
+        let slot = self.reserved_slot().get();
+        let deposit = self.deposit_amount().get();
+
+        // Validation checks
+        require!(!self.reserved_slot().is_empty(), "There is no slot to cancel!");
+        require!(slot.payer == caller, "Only the slot creator can cancel!");
+        require!(!slot.confirmed, "Cannot cancel a confirmed slot!");
+
+        // Count participants for event
+        let participant_count = self.participants().len();
+        let total_refunded = &deposit * participant_count as u64;
+
+        // Refund all participants
+        for participant in self.participants().iter() {
+            self.send().direct_egld(&participant, &deposit);
+        }
+
+        // Clear storage
+        self.reserved_slot().clear();
+        self.participants().clear();
+
+        // Emit event
+        self.slot_cancelled_event(&caller, participant_count, &total_refunded);
+    }
 }
