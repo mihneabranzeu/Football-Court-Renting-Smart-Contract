@@ -1,0 +1,105 @@
+#![no_std]
+
+use multiversx_sc::imports::*;
+use multiversx_sc::derive_imports::*;
+
+/// Represents a football field reservation slot
+#[type_abi]
+#[derive(TopEncode, TopDecode, NestedEncode, NestedDecode, ManagedVecItem)]
+pub struct Slot<M: ManagedTypeApi> {
+    pub start: u64,                  // Unix timestamp - when the game starts
+    pub end: u64,                    // Unix timestamp - when the game ends
+    pub payer: ManagedAddress<M>,    // Address of the user who created the slot
+    pub amount: BigUint<M>,          // Total accumulated deposits from all participants
+    pub confirmed: bool,             // Whether the field manager has confirmed this slot
+}
+
+/// Football field rental management contract
+#[multiversx_sc::contract]
+pub trait Football {
+
+    // ==================== INIT & UPGRADE ====================
+
+    #[init]
+    fn init(&self, deposit_amount: BigUint) {
+        // Store the fixed deposit amount that each participant must pay
+        self.deposit_amount().set(&deposit_amount);
+    }
+
+    #[upgrade]
+    fn upgrade(&self) {}
+
+    // ==================== STORAGE ====================
+
+    /// The address that will receive payment for the field rental
+    #[storage_mapper("footballFieldManager")]
+    fn football_field_manager(&self) -> SingleValueMapper<ManagedAddress>;
+
+    /// The total cost to rent the football field
+    #[storage_mapper("footballCourtCost")]
+    fn football_court_cost(&self) -> SingleValueMapper<BigUint>;
+
+    /// Set of addresses that have joined the current slot
+    #[storage_mapper("participants")]
+    fn participants(&self) -> UnorderedSetMapper<ManagedAddress>;
+
+    /// The currently reserved slot (empty if no active reservation)
+    #[storage_mapper("reservedSlot")]
+    fn reserved_slot(&self) -> SingleValueMapper<Slot<Self::Api>>;
+
+    /// Fixed deposit amount each participant must pay to join
+    #[storage_mapper("depositAmount")]
+    fn deposit_amount(&self) -> SingleValueMapper<BigUint>;
+
+    // ==================== EVENTS ====================
+
+    #[event("slotCreated")]
+    fn slot_created_event(
+        &self,
+        #[indexed] creator: &ManagedAddress,
+        #[indexed] start: u64,
+        #[indexed] end: u64,
+        deposit: &BigUint,
+    );
+
+    #[event("participantJoined")]
+    fn participant_joined_event(
+        &self,
+        #[indexed] participant: &ManagedAddress,
+        #[indexed] total_participants: usize,
+        total_amount: &BigUint,
+    );
+
+    #[event("slotCancelled")]
+    fn slot_cancelled_event(
+        &self,
+        #[indexed] cancelled_by: &ManagedAddress,
+        #[indexed] participants_refunded: usize,
+        total_refunded: &BigUint,
+    );
+
+    #[event("slotConfirmed")]
+    fn slot_confirmed_event(
+        &self,
+        #[indexed] confirmed_by: &ManagedAddress,
+    );
+
+    #[event("courtPaid")]
+    fn court_paid_event(
+        &self,
+        #[indexed] manager: &ManagedAddress,
+        amount: &BigUint,
+    );
+
+    #[event("managerSet")]
+    fn manager_set_event(
+        &self,
+        #[indexed] new_manager: &ManagedAddress,
+    );
+
+    #[event("courtCostSet")]
+    fn court_cost_set_event(
+        &self,
+        new_cost: &BigUint,
+    );
+}

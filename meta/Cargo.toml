@@ -1,0 +1,12 @@
+[package]
+name = "football-meta"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies.football]
+path = ".."
+
+[dependencies.multiversx-sc-meta-lib]
+version = "0.62.0"
+default-features = false
