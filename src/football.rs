@@ -102,4 +102,37 @@ pub trait Football {
         &self,
         new_cost: &BigUint,
     );
+
+    // ==================== ENDPOINTS ====================
+
+    /// Creates a new football slot reservation.
+    /// The caller must send exactly the deposit amount as payment.
+    #[endpoint(createFootballSlot)]
+    #[payable("EGLD")]
+    fn create_football_slot(&self, start: u64, end: u64) {
+        // Get payment and caller info
+        let payment = self.call_value().egld().clone_value();
+        let caller = self.blockchain().get_caller();
+        let required_deposit = self.deposit_amount().get();
+
+        // Validation checks
+        require!(payment == required_deposit, "Your deposit doesn't match the required amount!");
+        require!(self.reserved_slot().is_empty(), "A slot already exists, you can't create another one!");
+        require!(start < end, "Start time of the slot can't be greater than the end time!");
+
+        // Create the new slot
+        let slot = Slot {
+            start,
+            end,
+            payer: caller.clone(),
+            amount: payment.clone(),
+            confirmed: false,
+        };
+
+        // Store the slot and add creator as first participant
+        self.reserved_slot().set(&slot);
+        self.participants().insert(caller.clone());
+
+        self.slot_created_event(&caller, start, end, &payment);
+    }
 }
