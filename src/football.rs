@@ -234,4 +234,40 @@ pub trait Football {
 
         self.slot_confirmed_event(&caller);
     }
+
+    /// Pays the court cost to the field manager and refunds excess to participants.
+    /// Can be called by anyone once the slot is confirmed.
+    #[endpoint(payCourt)]
+    fn pay_court(&self) {
+        let manager = self.football_field_manager().get();
+        let court_cost = self.football_court_cost().get();
+        let slot = self.reserved_slot().get();
+        let participant_count = self.participants().len();
+
+        // Validation checks
+        require!(!self.football_field_manager().is_empty(), "Manager not set!");
+        require!(!self.football_court_cost().is_empty(), "Court cost not set!");
+        require!(!self.reserved_slot().is_empty(), "No active slot!");
+        require!(slot.confirmed, "Slot must be confirmed before payment!");
+        require!(slot.amount >= court_cost, "Not enough funds collected!");
+
+        // Pay the court cost to the manager
+        self.send().direct_egld(&manager, &court_cost);
+
+        // Calculate and distribute excess to participants
+        let excess = &slot.amount - &court_cost;
+        if excess > 0 && participant_count > 0 {
+            let refund_per_person = &excess / participant_count as u64;
+            for participant in self.participants().iter() {
+                self.send().direct_egld(&participant, &refund_per_person);
+            }
+        }
+
+        // Clear storage
+        self.reserved_slot().clear();
+        self.participants().clear();
+
+        // Emit event
+        self.court_paid_event(&manager, &court_cost);
+    }
 }
