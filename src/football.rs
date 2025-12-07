@@ -270,4 +270,59 @@ pub trait Football {
         // Emit event
         self.court_paid_event(&manager, &court_cost);
     }
+
+    // ==================== VIEW FUNCTIONS ====================
+
+    /// Returns the current slot data.
+    /// Returns None if no slot exists.
+    #[view(getSlotStatus)]
+    fn get_slot_status(&self) -> OptionalValue<Slot<Self::Api>> {
+        if self.reserved_slot().is_empty() {
+            OptionalValue::None
+        } else {
+            OptionalValue::Some(self.reserved_slot().get())
+        }
+    }
+
+    /// Returns the list of participants for the current slot.
+    #[view(getParticipants)]
+    fn get_participants(&self) -> ManagedVec<ManagedAddress> {
+        let mut participants = ManagedVec::new();
+        for participant in self.participants().iter() {
+            participants.push(participant);
+        }
+        participants
+    }
+
+    /// Returns the number of participants.
+    #[view(getParticipantCount)]
+    fn get_participant_count(&self) -> usize {
+        self.participants().len()
+    }
+
+    /// Returns the deposit amount required to join.
+    #[view(getDepositAmount)]
+    fn get_deposit_amount(&self) -> BigUint {
+        self.deposit_amount().get()
+    }
+
+    /// Returns the court cost.
+    #[view(getCourtCost)]
+    fn get_court_cost(&self) -> OptionalValue<BigUint> {
+        if self.football_court_cost().is_empty() {
+            OptionalValue::None
+        } else {
+            OptionalValue::Some(self.football_court_cost().get())
+        }
+    }
+
+    /// Returns the field manager address.
+    #[view(getFieldManager)]
+    fn get_field_manager(&self) -> OptionalValue<ManagedAddress> {
+        if self.football_field_manager().is_empty() {
+            OptionalValue::None
+        } else {
+            OptionalValue::Some(self.football_field_manager().get())
+        }
+    }
 }
