@@ -1,7 +1,8 @@
 #![allow(non_snake_case)]
 
 pub mod config;
-mod proxy;
+mod football_proxy;
+use football_proxy as proxy;
 
 use config::Config;
 use multiversx_sc_snippets::imports::*;
@@ -31,12 +32,12 @@ pub async fn football_cli() {
         "setFootballCourtCost" => interact.set_football_court_cost().await,
         "confirmSlot" => interact.confirm_slot().await,
         "payCourt" => interact.pay_court().await,
-        "getSlotStatus" => interact.get_slot_status().await,
-        "getParticipants" => interact.get_participants().await,
-        "getParticipantCount" => interact.get_participant_count().await,
-        "getDepositAmount" => interact.get_deposit_amount().await,
-        "getCourtCost" => interact.get_court_cost().await,
-        "getFieldManager" => interact.get_field_manager().await,
+        "getSlotStatus" => { let _ = interact.get_slot_status().await; },
+        "getParticipants" => { let _ = interact.get_participants().await; },
+        "getParticipantCount" => { let _ = interact.get_participant_count().await; },
+        "getDepositAmount" => { let _ = interact.get_deposit_amount().await; },
+        "getCourtCost" => { let _ = interact.get_court_cost().await; },
+        "getFieldManager" => { let _ = interact.get_field_manager().await; },
         _ => panic!("unknown command: {}", &cmd),
     }
 }
@@ -85,7 +86,10 @@ pub struct ContractInteract {
     interactor: Interactor,
     wallet_address: Address,
     contract_code: BytesValue,
-    state: State
+    state: State,
+    // Additional wallets for multi-user testing
+    bob_address: Option<Address>,
+    carol_address: Option<Address>,
 }
 
 impl ContractInteract {
@@ -110,12 +114,37 @@ impl ContractInteract {
             interactor,
             wallet_address,
             contract_code,
-            state: State::load_state()
+            state: State::load_state(),
+            bob_address: None,
+            carol_address: None,
         }
     }
 
+    /// Registers additional test wallets (bob, carol) for multi-user testing
+    pub async fn register_additional_wallets(&mut self) {
+        self.bob_address = Some(self.interactor.register_wallet(test_wallets::bob()).await);
+        self.carol_address = Some(self.interactor.register_wallet(test_wallets::carol()).await);
+    }
+
+    pub fn get_bob_address(&self) -> &Address {
+        self.bob_address.as_ref().expect("Bob not registered. Call register_additional_wallets first.")
+    }
+
+    pub fn get_carol_address(&self) -> &Address {
+        self.carol_address.as_ref().expect("Carol not registered. Call register_additional_wallets first.")
+    }
+
+    pub fn get_alice_address(&self) -> &Address {
+        &self.wallet_address
+    }
+
     pub async fn deploy(&mut self) {
-        let deposit_amount = BigUint::<StaticApi>::from(0u128);
+        // Default deposit: 0.1 EGLD = 100000000000000000 (10^17)
+        self.deploy_with_deposit(100_000_000_000_000_000u128).await;
+    }
+
+    pub async fn deploy_with_deposit(&mut self, deposit_amount: u128) {
+        let deposit = BigUint::<StaticApi>::from(deposit_amount);
 
         let new_address = self
             .interactor
@@ -123,7 +152,7 @@ impl ContractInteract {
             .from(&self.wallet_address)
             .gas(30_000_000u64)
             .typed(proxy::FootballProxy)
-            .init(deposit_amount)
+            .init(deposit)
             .code(&self.contract_code)
             .returns(ReturnsNewAddress)
             .run()
@@ -152,10 +181,16 @@ impl ContractInteract {
     }
 
     pub async fn create_football_slot(&mut self) {
-        let egld_amount = BigUint::<StaticApi>::from(0u128);
+        // Default: slot from now to 2 hours later, with 0.1 EGLD deposit
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        self.create_football_slot_with_params(now + 3600, now + 7200, 100_000_000_000_000_000u128).await;
+    }
 
-        let start = 0u64;
-        let end = 0u64;
+    pub async fn create_football_slot_with_params(&mut self, start: u64, end: u64, egld_amount: u128) {
+        let payment = BigUint::<StaticApi>::from(egld_amount);
 
         let response = self
             .interactor
@@ -165,7 +200,7 @@ impl ContractInteract {
             .gas(30_000_000u64)
             .typed(proxy::FootballProxy)
             .create_football_slot(start, end)
-            .egld(egld_amount)
+            .egld(payment)
             .returns(ReturnsResultUnmanaged)
             .run()
             .await;
@@ -173,30 +208,83 @@ impl ContractInteract {
         println!("Result: {response:?}");
     }
 
+    /// Create slot expecting error (for edge case tests)
+    pub async fn create_football_slot_expect_error(&mut self, start: u64, end: u64, egld_amount: u128) {
+        let payment = BigUint::<StaticApi>::from(egld_amount);
+
+        self.interactor
+            .tx()
+            .from(&self.wallet_address)
+            .to(self.state.current_address())
+            .gas(30_000_000u64)
+            .typed(proxy::FootballProxy)
+            .create_football_slot(start, end)
+            .egld(payment)
+            .returns(ExpectError(4, "A slot already exists, you can't create another one!"))
+            .run()
+            .await;
+
+        println!("Create slot failed as expected");
+    }
+
     pub async fn participate_to_football_slot(&mut self) {
-        let egld_amount = BigUint::<StaticApi>::from(0u128);
+        // Default: 0.1 EGLD deposit
+        self.participate_with_payment(100_000_000_000_000_000u128).await;
+    }
+
+    pub async fn participate_with_payment(&mut self, egld_amount: u128) {
+        self.participate_as(&self.wallet_address.clone(), egld_amount).await;
+    }
+
+    /// Participate as a specific user (for multi-user testing)
+    pub async fn participate_as(&mut self, user: &Address, egld_amount: u128) {
+        let payment = BigUint::<StaticApi>::from(egld_amount);
 
         let response = self
             .interactor
+            .tx()
+            .from(user)
+            .to(self.state.current_address())
+            .gas(30_000_000u64)
+            .typed(proxy::FootballProxy)
+            .participate_to_football_slot()
+            .egld(payment)
+            .returns(ReturnsResultUnmanaged)
+            .run()
+            .await;
+
+        println!("Result: {response:?}");
+    }
+
+    /// Participate expecting error (for edge case tests)
+    pub async fn participate_expect_error(&mut self, egld_amount: u128) {
+        let payment = BigUint::<StaticApi>::from(egld_amount);
+
+        self.interactor
             .tx()
             .from(&self.wallet_address)
             .to(self.state.current_address())
             .gas(30_000_000u64)
             .typed(proxy::FootballProxy)
             .participate_to_football_slot()
-            .egld(egld_amount)
-            .returns(ReturnsResultUnmanaged)
+            .egld(payment)
+            .returns(ExpectError(4, "You have already registered for this slot!"))
             .run()
             .await;
 
-        println!("Result: {response:?}");
+        println!("Participate failed as expected");
     }
 
     pub async fn cancel_football_slot(&mut self) {
+        self.cancel_as(&self.wallet_address.clone()).await;
+    }
+
+    /// Cancel as a specific user (for testing authorization)
+    pub async fn cancel_as(&mut self, user: &Address) {
         let response = self
             .interactor
             .tx()
-            .from(&self.wallet_address)
+            .from(user)
             .to(self.state.current_address())
             .gas(30_000_000u64)
             .typed(proxy::FootballProxy)
@@ -208,8 +296,45 @@ impl ContractInteract {
         println!("Result: {response:?}");
     }
 
+    /// Cancel as specific user expecting error - non-creator trying to cancel
+    pub async fn cancel_as_expect_error(&mut self, user: &Address) {
+        self.interactor
+            .tx()
+            .from(user)
+            .to(self.state.current_address())
+            .gas(30_000_000u64)
+            .typed(proxy::FootballProxy)
+            .cancel_football_slot()
+            .returns(ExpectError(4, "Only the slot creator can cancel!"))
+            .run()
+            .await;
+
+        println!("Cancel failed as expected (non-creator)");
+    }
+
+    /// Cancel (as owner) expecting error - slot is confirmed
+    pub async fn cancel_expect_error(&mut self) {
+        self.interactor
+            .tx()
+            .from(&self.wallet_address)
+            .to(self.state.current_address())
+            .gas(30_000_000u64)
+            .typed(proxy::FootballProxy)
+            .cancel_football_slot()
+            .returns(ExpectError(4, "Cannot cancel a confirmed slot!"))
+            .run()
+            .await;
+
+        println!("Cancel failed as expected (slot confirmed)");
+    }
+
     pub async fn set_football_field_manager(&mut self) {
-        let manager = ManagedAddress::<StaticApi>::zero();
+        // Default: set self (wallet_address) as manager
+        self.set_manager_address(&self.wallet_address.clone()).await;
+    }
+
+    pub async fn set_manager_address(&mut self, manager: &Address) {
+        let manager_addr = ManagedAddress::<StaticApi>::from_address(manager);
 
         let response = self
             .interactor
@@ -218,7 +343,7 @@ impl ContractInteract {
             .to(self.state.current_address())
             .gas(30_000_000u64)
             .typed(proxy::FootballProxy)
-            .set_football_field_manager(manager)
+            .set_football_field_manager(manager_addr)
             .returns(ReturnsResultUnmanaged)
             .run()
             .await;
@@ -227,7 +352,12 @@ impl ContractInteract {
     }
 
     pub async fn set_football_court_cost(&mut self) {
-        let cost = BigUint::<StaticApi>::from(0u128);
+        // Default: 0.5 EGLD court cost
+        self.set_court_cost_amount(500_000_000_000_000_000u128).await;
+    }
+
+    pub async fn set_court_cost_amount(&mut self, cost: u128) {
+        let cost_amount = BigUint::<StaticApi>::from(cost);
 
         let response = self
             .interactor
@@ -236,7 +366,7 @@ impl ContractInteract {
             .to(self.state.current_address())
             .gas(30_000_000u64)
             .typed(proxy::FootballProxy)
-            .set_football_court_cost(cost)
+            .set_football_court_cost(cost_amount)
             .returns(ReturnsResultUnmanaged)
             .run()
             .await;
@@ -245,10 +375,15 @@ impl ContractInteract {
     }
 
     pub async fn confirm_slot(&mut self) {
+        self.confirm_as(&self.wallet_address.clone()).await;
+    }
+
+    /// Confirm as a specific user (for testing authorization)
+    pub async fn confirm_as(&mut self, user: &Address) {
         let response = self
             .interactor
             .tx()
-            .from(&self.wallet_address)
+            .from(user)
             .to(self.state.current_address())
             .gas(30_000_000u64)
             .typed(proxy::FootballProxy)
@@ -276,7 +411,23 @@ impl ContractInteract {
         println!("Result: {response:?}");
     }
 
-    pub async fn get_slot_status(&mut self) {
+    /// Pay court expecting error (for edge case tests) - slot not confirmed
+    pub async fn pay_court_expect_error(&mut self) {
+        self.interactor
+            .tx()
+            .from(&self.wallet_address)
+            .to(self.state.current_address())
+            .gas(30_000_000u64)
+            .typed(proxy::FootballProxy)
+            .pay_court()
+            .returns(ExpectError(4, "Slot must be confirmed before payment!"))
+            .run()
+            .await;
+
+        println!("Pay court failed as expected (not confirmed)");
+    }
+
+    pub async fn get_slot_status(&mut self) -> OptionalValue<proxy::Slot<StaticApi>> {
         let result_value = self
             .interactor
             .query()
@@ -288,9 +439,10 @@ impl ContractInteract {
             .await;
 
         println!("Result: {result_value:?}");
+        result_value
     }
 
-    pub async fn get_participants(&mut self) {
+    pub async fn get_participants(&mut self) -> Vec<Address> {
         let result_value = self
             .interactor
             .query()
@@ -302,9 +454,10 @@ impl ContractInteract {
             .await;
 
         println!("Result: {result_value:?}");
+        result_value
     }
 
-    pub async fn get_participant_count(&mut self) {
+    pub async fn get_participant_count(&mut self) -> usize {
         let result_value = self
             .interactor
             .query()
@@ -316,9 +469,10 @@ impl ContractInteract {
             .await;
 
         println!("Result: {result_value:?}");
+        result_value
     }
 
-    pub async fn get_deposit_amount(&mut self) {
+    pub async fn get_deposit_amount(&mut self) -> num_bigint::BigUint {
         let result_value = self
             .interactor
             .query()
@@ -330,9 +484,10 @@ impl ContractInteract {
             .await;
 
         println!("Result: {result_value:?}");
+        result_value
     }
 
-    pub async fn get_court_cost(&mut self) {
+    pub async fn get_court_cost(&mut self) -> OptionalValue<num_bigint::BigUint> {
         let result_value = self
             .interactor
             .query()
@@ -344,9 +499,10 @@ impl ContractInteract {
             .await;
 
         println!("Result: {result_value:?}");
+        result_value
     }
 
-    pub async fn get_field_manager(&mut self) {
+    pub async fn get_field_manager(&mut self) -> OptionalValue<Address> {
         let result_value = self
             .interactor
             .query()
@@ -358,6 +514,7 @@ impl ContractInteract {
             .await;
 
         println!("Result: {result_value:?}");
+        result_value
     }
 
 }
