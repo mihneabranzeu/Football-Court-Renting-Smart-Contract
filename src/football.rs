@@ -191,4 +191,47 @@ pub trait Football {
         // Emit event
         self.slot_cancelled_event(&caller, participant_count, &total_refunded);
     }
+
+    // ==================== ADMIN ENDPOINTS ====================
+
+    /// Sets the football field manager address.
+    /// Only the contract owner can call this.
+    #[only_owner]
+    #[endpoint(setFootballFieldManager)]
+    fn set_football_field_manager(&self, manager: ManagedAddress) {
+        self.football_field_manager().set(&manager);
+        self.manager_set_event(&manager);
+    }
+
+    /// Sets the cost to rent the football court.
+    /// Only the contract owner can call this.
+    #[only_owner]
+    #[endpoint(setFootballCourtCost)]
+    fn set_football_court_cost(&self, cost: BigUint) {
+        self.football_court_cost().set(&cost);
+        self.court_cost_set_event(&cost);
+    }
+
+    /// Confirms the current slot.
+    /// Only the manager (or owner) can confirm.
+    /// Once confirmed, the slot cannot be cancelled.
+    #[endpoint(confirmSlot)]
+    fn confirm_slot(&self) {
+        let caller = self.blockchain().get_caller();
+
+        // Validation checks
+        require!(!self.reserved_slot().is_empty(), "There is no active slot to confirm!");
+        require!(!self.reserved_slot().get().confirmed, "The slot was already confirmed!");
+        require!(
+            caller == self.football_field_manager().get() || caller == self.blockchain().get_owner_address(),
+            "Only the owner and the manager can confirm slots!"
+        );
+
+        // Mark slot as confirmed
+        let mut slot = self.reserved_slot().get();
+        slot.confirmed = true;
+        self.reserved_slot().set(&slot);
+
+        self.slot_confirmed_event(&caller);
+    }
 }
