@@ -6,9 +6,9 @@
 
 // Init:                                 1
 // Upgrade:                              1
-// Endpoints:                            0
+// Endpoints:                           13
 // Async Callback (empty):               1
-// Total number of exported functions:   3
+// Total number of exported functions:  16
 
 #![no_std]
 
@@ -20,6 +20,19 @@ multiversx_sc_wasm_adapter::endpoints! {
     (
         init => init
         upgrade => upgrade
+        createFootballSlot => create_football_slot
+        participateToFootballSlot => participate_to_football_slot
+        cancelFootballSlot => cancel_football_slot
+        setFootballFieldManager => set_football_field_manager
+        setFootballCourtCost => set_football_court_cost
+        confirmSlot => confirm_slot
+        payCourt => pay_court
+        getSlotStatus => get_slot_status
+        getParticipants => get_participants
+        getParticipantCount => get_participant_count
+        getDepositAmount => get_deposit_amount
+        getCourtCost => get_court_cost
+        getFieldManager => get_field_manager
     )
 }
 
